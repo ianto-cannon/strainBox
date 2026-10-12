@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the associated paper and the archived release."
+title: "strainBox: measure the strain rate of a turbulent fluid surrounding a droplet"
+type: software
+authors:
+  - family-names: Cannon
+    given-names: Ianto
+    orcid: "https://orcid.org/0000-0002-1676-9338"
+    affiliation: "Center of Applied Space Technology and Microgravity (ZARM), University of Bremen"
+version: v1.1
+date-released: 2026-10-05
+license: MIT
+repository-code: "https://github.com/ianto-cannon/strainBox"
+# Use the version DOI of the release above, or the concept DOI to cover all versions.
+doi: 10.5281/zenodo.20581132
+keywords:
+  - turbulence
+  - drop breakup
+  - strain rate
+  - direct numerical simulation
+preferred-citation:
+  type: article
+  title: "Strain-driven drop breakup in turbulence"
+  authors:
+    - family-names: Cannon
+      given-names: Ianto
+    - family-names: Morón
+      given-names: Daniel
+    - family-names: Vela-Martín
+      given-names: Alberto
+    - family-names: Avila
+      given-names: Marc
+  journal: "Journal of Physics: Conference Series"
+  volume: 3230
+  start: 012006
+  year: 2026
+  doi: 10.1088/1742-6596/3230/1/012006

@@ -62,17 +62,6 @@ A Python script then turns the output into publication-style plots.
    make clean    # removes the executable, *.o and *.mod
    ```
 
-### Changing the grid size
-
-The grid is set at compile time in `modVelGrad.f90`:
-
-```fortran
-integer, dimension(3), parameter :: nt = (/256,256,256/)       ! grid points
-real, dimension(3), parameter :: dx = (/1.0,1.0,1.0/), l = nt*dx  ! spacing, box length
-```
-
-Edit `nt` and `dx` and rebuild. Note that `main.f90` also declares `velGHat` with `nt(1)` in its last two dimensions, so non-cubic grids will need that fixed.
-
 ## Input data
 
 For every simulation run, the program expects a directory of HDF5 snapshots named `field*.h5`. Each file must contain these datasets:
@@ -109,8 +98,6 @@ sbatch run.sh
 ### How work is divided
 
 Rank 0 lists the run directories into `dir_list.txt`. Each run is then assigned to the rank where `runNum mod nRanks == rank`, and that rank loops through all snapshots of the run in the order listed. Parallelism is therefore **across runs, not within a snapshot**: using more ranks than you have runs gains nothing, and a single run is processed serially. `dir_list.txt` is deleted at the end of the job.
-
----
 
 ## What the code computes
 
