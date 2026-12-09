@@ -960,6 +960,75 @@ def strainWe05VsTime():
   fig.savefig(fname, transparent=True)
   return
 
+def strainDistrib():
+    fig, ax = plt.subplots(1)
+    ax.tick_params(which='both', direction='in', top=True, right=True)
+    ax.set_xlabel('$S_i\\sqrt{\\nu/\\epsilon}$', rotation=0)
+    ax.set_ylabel('pdf', rotation=0, labelpad=15)
+    #ax.set_xlim([-0.3, 0.3])
+    #ax.set_ylim([0, 20])
+    radStr = f'{rad:03}'
+    cut = 30
+    #bins = np.linspace(-0.3, 0.3, 101)  # 100 bins
+
+    for dirName, case in cases.items():
+        allS = [[], [], []]
+        count = 0
+        for i in range(1000):
+            fname=f'/home/ianto.cannon/fsmBackup/drops/boxStrain/{dirName}velGAv/output/run_break_{i:03}/strain/SphereAvR{radStr}.txt'
+            try:
+                with open(fname, encoding='utf-8') as f:
+                    strain = np.loadtxt(f)
+            except FileNotFoundError:
+                continue
+            strainLen = np.shape(strain)[0]
+            if strainLen <= cut:
+                continue
+            strain = strain[cut:, 1:4]
+            # correct forgotten FFT normalization, consistent with strainAvVsTime
+            if '05' in dirName:
+                strain = strain / 256**4
+            # normalise by sqrt(nu/epsilon)
+            strain = strain * np.sqrt(nu / diss)
+            for k in range(3):
+                allS[k].extend(strain[:, k])
+            count += 1
+        print(dirName, 'count', count)
+        if count == 0:
+            continue
+        lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+        for k in range(3):
+            ax.hist(allS[k], bins=100, density=True, histtype='step',
+                     color=case['col'], ls=listy[k],
+                     label=lbl if k == 0 else None)
+    ax.legend()
+    fname = 'clusterPlots/strain-distrib_drop.pdf'
+    print('savin ', fname)
+    fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+    return
+
+
+def strainHist():
+  fig, ax = plt.subplots(1)
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  radStr = f'{rad:03}'
+  cut = 30  # drop the initial transient, as in plotStrainVsTime
+  allS = [[], [], []]
+  for dirName, case in cases.items():
+    for i in range(1000):
+      fname=f'/home/ianto.cannon/fsmBackup/drops/boxStrain/{dirName}velGAv/output/run_break_{i:03}/strain/SphereAvR{radStr}.txt'
+      try: 
+        with open(fname) as f: strain = np.loadtxt(f)
+      except FileNotFoundError: continue
+      if strain.shape[0] <= cut: continue
+      strain = strain[cut:, 1:4]
+      strain *= (diam**2/diss)**(1/3.)
+      if '05' in dirName: strain/=256**4
+      for k in range(3): allS[k].extend(strain[:, k])
+  for k, col in enumerate(colors):
+    ax.hist(allS[k], bins=100, density=True, histtype='step', color=col)
+  fig.savefig('clusterPlots/strain-distrib_drop.pdf', bbox_inches='tight', transparent=True)
+
 def QRVsTime(): 
   fig, ax = plt.subplots(1, 2, figsize=(6.4*100/70,  4.8*50/70))
   fig.subplots_adjust(left=0.1, right=0.95, top=0.95, bottom=0.1, wspace=0.2, hspace=0.05)
@@ -2085,7 +2154,7 @@ def MoIDotStrainVsDelay():
 #surPowFreqVsFreg()
 #energyVsWaveNumber()
 #surPowFreqVsWaveNumber()
-areaVsTimePad()
+#areaVsTimePad()
 #survivalVsTime()
 #massVsTime()
 #areaAndForcingVsTime()
@@ -2096,6 +2165,8 @@ areaVsTimePad()
 #strainVsTime()
 #strainAvVsTime()
 #strainWe05VsTime()
+#strainHist()
+strainDistrib()
 #QRVsTime()
 #vortVsTime()
 #energyVsTime()
