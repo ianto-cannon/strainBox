@@ -2,8 +2,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 plt.rcdefaults()
-#plt.rcParams.update({"text.usetex": True,'font.size' : 14,})
-plt.rcParams['pdf.fonttype'] = 42
+plt.rcParams.update({"text.usetex": True,'font.size' : 18})
+plt.rcParams["legend.frameon"] = False
+#plt.rcParams['pdf.fonttype'] = 42
 timestep=.05
 nyqTime=2*timestep
 nu=1 #kinematic viscosity
@@ -13,14 +14,14 @@ diam=2*np.pi/3
 rad=85
 vis=.219 #from measurements of rmsVel and Re_lambda=58
 td=diam**(2/3.)
-#cmap = plt.get_cmap('plasma')
-import cmasher as cmr
-cmap = cmr.lavender
+cmap = plt.get_cmap('plasma')
+#import cmasher as cmr
+#cmap = cmr.lavender
 colors = [cmap(i) for i in [.8,.5,0]]#np.linspace(0.8, 0.2, 3)] 
 listy=['solid','dashed','dotted']
 cases = {
     'we_02'   :{'output':'',        'We':.02, 'col':cmap(0)},
-    'we_05'   :{'output':'/output', 'We':.05, 'col':'k'},#cmap(.25)},
+    'we_05'   :{'output':'/output', 'We':.05, 'col':cmap(.25)},
     'we_08'   :{'output':'/output', 'We':.08, 'col':cmap(.5)},
     'we_10'   :{'output':'/output', 'We':.10, 'col':cmap(.75)}
        }
@@ -961,16 +962,21 @@ def strainWe05VsTime():
   return
 
 def strainDistrib():
-  plt.rcParams.update({"text.usetex": True})
   from scipy.stats import gaussian_kde
   fig, ax = plt.subplots(1)
   ax.tick_params(which='both', direction='in', top=True, right=True)
-  ax.set_xlabel('$S_i\\sqrt{\\nu/\\epsilon}$', rotation=0)
-  ax.set_ylabel('pdf', rotation=0, labelpad=15)
-  ax.set_xlim([-.03,.03])
-  ax.set_ylim([0,150])
+  ax.set_xlabel('$S^{(i)}2^{2/3}d^{2/3}\\epsilon^{-1/3}$', rotation=0)
+  ax.set_ylabel('$\\mathrm{pdf}[S^{(i)}2^{2/3}d^{2/3}\\epsilon^{-1/3}]$', rotation=90)
+  ax.set_xlim([-.08,.08])
+  ax.set_ylim([0,60])
+  secax = ax.secondary_yaxis(0, transform=ax.transData)
+  secax.tick_params(which='both', direction='in', top=True, right=True)
+  secax.tick_params(labelbottom=False, labeltop=False, labelleft=False, labelright=False, bottom=True, top=True, direction='inout')
+  #secax.set_yticks([0,.5,1])
+  #secax.yaxis.set_minor_locator(MultipleLocator(0.1))
   radStr = f'{rad:03}'
   cut = 30
+  tL = (2*diam)**(2/3.) / diss**(1/3.)  # inertial-range eddy turnover time at scale L=2d
   caseData = {}
   xMin, xMax = np.inf, -np.inf
   for dirName, case in cases.items():
@@ -990,9 +996,10 @@ def strainDistrib():
       # correct forgotten FFT normalization, consistent with strainAvVsTime
       if '05' in dirName:
         strain = strain / 256**4
-      strain = strain * np.sqrt(nu / diss)
+      # normalise by inertial-range eddy turnover time at scale 2d
+      strain = strain * tL
       for k in range(3):
-        allS[k].extend(strain[:, k])
+        allS[k].extend(strain[:, 2-k])
       count += 1
     print(dirName, 'count', count)
     if count == 0:
@@ -1008,7 +1015,7 @@ def strainDistrib():
     lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
     for k in range(3):
       kde = gaussian_kde(allS[k])
-      ax.plot(xGrid, kde(xGrid), ls=listy[2-k], color=case['col'],
+      ax.plot(xGrid, kde(xGrid), ls=listy[k], color=case['col'],
               label=lbl if k == 0 else None)
   ax.legend()
   fname = 'clusterPlots/strain-distrib_drop.pdf'
@@ -1115,6 +1122,55 @@ def vortVsTime():
   ax.legend()
   fname = 'clusterPlots/vortVsTime.pdf'
   print('savin ',fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
+def vorticityDistrib():
+  from scipy.stats import gaussian_kde
+  fig, ax = plt.subplots(1)
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  ax.set_xlabel('$|w|2^{2/3}d^{2/3}\\epsilon^{-1/3}$', rotation=0)
+  ax.set_ylabel('$\\mathrm{pdf}[|w|2^{2/3}d^{2/3}\\epsilon^{-1/3}]$', rotation=90)
+  ax.set_xlim([0,.16])
+  ax.set_ylim([0,20])
+  radStr = f'{rad:03}'
+  cut = 30
+  tL = 2**(2/3.) * diam**(2/3.) / diss**(1/3.)
+  caseData = {}
+  for dirName, case in cases.items():
+    allW = []
+    count = 0
+    for i in range(1000):
+      fname=f'/home/ianto.cannon/fsmBackup/drops/boxStrain/{dirName}velGAv/output/run_break_{i:03}/vortic/SphereAvR{radStr}.txt'
+      try:
+        with open(fname, encoding='utf-8') as f:
+          vort = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      vortLen = np.shape(vort)[0]
+      if vortLen <= cut:
+        continue
+      wSq = vort[cut:,1]**2 + vort[cut:,2]**2 + vort[cut:,3]**2
+      # correct forgotten FFT normalization, as in vortVsTime
+      if '05' in dirName:
+        wSq = wSq / 256**(4*2)
+      w = np.sqrt(wSq) * tL
+      allW.extend(w)
+      count += 1
+    print(dirName, 'count', count)
+    if count == 0:
+      continue
+    caseData[dirName] = np.array(allW)
+  xMax = max(w.max() for w in caseData.values())
+  xGrid = np.linspace(0, xMax, 200)
+  for dirName, w in caseData.items():
+    case = cases[dirName]
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    kde = gaussian_kde(w)
+    ax.plot(xGrid, kde(xGrid), color=case['col'], label=lbl)
+  ax.legend()
+  fname = 'clusterPlots/vorticity-distrib_drop.pdf'
+  print('savin ', fname)
   fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
   return
 
@@ -2152,9 +2208,10 @@ def MoIDotStrainVsDelay():
 #strainVsTime()
 #strainAvVsTime()
 #strainWe05VsTime()
-strainDistrib()
+#strainDistrib()
 #QRVsTime()
 #vortVsTime()
+vorticityDistrib()
 #energyVsTime()
 #axesLenVsTime()
 #axesLenVsStrain()
