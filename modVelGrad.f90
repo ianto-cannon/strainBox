@@ -200,6 +200,8 @@ character(*), intent(in) :: outDir, domain
 real, intent(in) :: dVeldx(3,3), ReStress(3,3), time
 integer :: i,j,k,ii,jj,straU,dVelU,vortU,error,ReStU
 real :: strain(3,3),strainEiVals(3),vort(3),QInva,RInva,work(8)
+QInva = 0.0
+RInva = 0.0
 do ii=1,3
   do jj=1,3
     strain(ii,jj) = 0.5*(dVeldx(ii,jj) + dVeldx(jj,ii))
