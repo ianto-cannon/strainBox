@@ -2191,6 +2191,697 @@ def MoIDotStrainVsDelay():
   fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
   return
 
+def plot_vorticity_autocorrelation_drops():
+  #Autocorrelation of the vorticity direction around the drops, cf. MoIDotStrainVsDelay()
+  fig, ax = plt.subplots(1, figsize=(6.4*100/70/4, 4.8*50/70))
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  ax.set_ylim([0,1])
+  ax.set_yticks([0,.25,.5,.75,1])
+  ax.yaxis.set_minor_locator(MultipleLocator(0.05))
+  ax.set_xlabel('$\\tau/t_d$')
+  ax.set_ylabel('$\\langle|\\mathbf{w}(t)\\cdot \\mathbf{w}(t+\\tau)|\\rangle$',labelpad=3)
+  ax.set_xlim([0,2])
+  radStr = f'{rad:03}'
+  cutSta=5
+  cutEnd=5
+  delayMax=200-cutSta-cutEnd-1
+  time = np.array([t*timestep for t in range(-delayMax, delayMax+1)])
+  for dirName, case in (cases.items()):
+    print(dirName)
+    datname = f'clusterPlots/vorticityAutocorrelation_{dirName}.txt'
+    print('load',datname)
+    try:
+      with open(datname, encoding = 'utf-8') as f:
+        m = np.loadtxt(f)
+    except FileNotFoundError:
+      print('not found')
+      m = np.full(2*delayMax+1, np.nan)
+      listCorr = [[] for _ in range(2*delayMax+1)]
+      count=0
+      for i in range(1000):
+        fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{i:03}/vortic/SphereAvR'+radStr+'.txt'
+        try:
+          with open(fname, encoding = 'utf-8') as f:
+            vort = np.loadtxt(f)
+        except FileNotFoundError:
+          continue
+        vortLen = np.shape(vort)[0] - cutSta - cutEnd
+        if vortLen < 4: continue
+        vort = vort[cutSta:-cutEnd,1:4]
+        #normalise to get the vorticity direction (FFT normalisation errors cancel)
+        wHat = vort/np.sqrt(np.sum(vort**2, axis=1))[:,None]
+        count+=1
+        for lag in range(1-vortLen,vortLen):
+          t_start = max(0, -lag)
+          t_end = min(vortLen, vortLen-lag)
+          align = np.abs(np.sum(wHat[t_start:t_end,:]*wHat[t_start+lag:t_end+lag,:], axis=1))
+          listCorr[lag+delayMax].extend(align)
+      print('count',count)
+      if count==0:
+        print("skipping")
+        continue
+      cnt=0
+      for i, lst in enumerate(listCorr):
+        if len(lst) < 10*delayMax: continue
+        m[i] = np.mean(lst)
+        cnt+=1
+      if cnt==0:continue
+      np.savetxt(datname, m, fmt='%.18e', header=f'Autocorrelation of the vorticity direction for {dirName}\nColumn: <|w(t).w(t+tau)|>')
+      print(f'Saved {dirName} to {datname}')
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    ax.plot(time/td, m, c=case['col'], label=lbl)
+    print('tau=0: ', m[delayMax])
+  ax.legend()
+  fname = 'fig/drops/vorticityAutocorrelation.pdf'
+  print('savin ',fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
+def QRDistrib():
+  #Joint histogram of the velocity-gradient invariants Q and R of the drops,
+  #cf. fig/bubbles/RQ-We2-2R0.pdf. Q and R are recomputed in Python from the
+  #9 gradient components of dVeldx/SphereAvR<rad>.txt, because the Q and R
+  #columns of that file are uninitialised in the Fortran (see saveStrain).
+  fig, ax = plt.subplots(1)
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  ax.set_xlabel('$R$', rotation=0)
+  ax.set_ylabel('$Q$', rotation=90)
+  radStr = f'{rad:03}'
+  cut = 30
+  tL = (2*diam)**(2/3.) / diss**(1/3.)  # inertial-range turnover time at scale 2d
+  caseQ = {}
+  caseR = {}
+  caseS2 = {}
+  nTot = 0
+  for dirName, case in cases.items():
+    allQ = []
+    allR = []
+    allS2 = []
+    count = 0
+    for i in range(1000):
+      fname='/home/ianto.cannon/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/dVeldx/SphereAvR'+radStr+'.txt'
+      try:
+        with open(fname, encoding = 'utf-8') as f:
+          grad = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      gradLen = np.shape(grad)[0]
+      if gradLen <= cut:
+        continue
+      #columns: time, Q, R (uninitialised), then dVeldx(3,3) in Fortran order
+      A = grad[cut:, 3:12].reshape(-1, 3, 3, order='F')
+      # correct forgotten FFT normalization, as in strainDistrib
+      if '05' in dirName:
+        A = A / 256**4
+      # make the velocity gradient dimensionless with the strain amplitude
+      # normalisation used for the eigenvalues in strainDistrib
+      A = A * tL
+      Q = -0.5*np.einsum('nij,nji->n', A, A)
+      R = -np.einsum('nij,njk,nki->n', A, A, A)/3.
+      S = 0.5*(A + np.transpose(A, (0,2,1)))
+      allQ.extend(Q)
+      allR.extend(R)
+      allS2.extend(np.einsum('nij,nij->n', S, S))
+      count += 1
+    print(dirName, 'count', count, 'incompressibility',
+          np.nanmean(np.abs(np.einsum('nii->n', A))) if count else np.nan)
+    if count == 0:
+      continue
+    caseQ[dirName] = np.array(allQ)
+    caseR[dirName] = np.array(allR)
+    caseS2[dirName] = np.array(allS2)
+    nTot += len(allQ)
+  if nTot == 0:
+    print('no data, skipping')
+    return
+  # strain amplitude of the data set (same normalisation as the strain pdfs)
+  sAmp2 = float(np.mean(np.concatenate(list(caseS2.values()))))
+  sAmp = sAmp2**.5
+  print('nTot', nTot, 'strain amplitude <S_ij S_ij>^0.5 =', sAmp)
+  for dirName in caseQ:
+    print(dirName, 'mean Q', np.mean(caseQ[dirName]), 'mean R', np.mean(caseR[dirName]),
+          'strain amp', np.mean(caseS2[dirName])**.5)
+  Qn = np.concatenate([caseQ[d]/sAmp2 for d in caseQ])
+  Rn = np.concatenate([caseR[d]/sAmp2**1.5 for d in caseR])
+  print('Qn range', np.nanpercentile(Qn, [.1, 50, 99.9]))
+  print('Rn range', np.nanpercentile(Rn, [.1, 50, 99.9]))
+  rEdges = np.linspace(*np.nanpercentile(Rn, [.1, 99.9]), 81)
+  qEdges = np.linspace(*np.nanpercentile(Qn, [.1, 99.9]), 81)
+  H, rEdges, qEdges = np.histogram2d(Rn, Qn, bins=[rEdges, qEdges])
+  dR = rEdges[1]-rEdges[0]
+  dQ = qEdges[1]-qEdges[0]
+  p = H/H.sum()/dR/dQ
+  print('histogram total', H.sum(), 'of', len(Rn), 'pdf integral', p.sum()*dR*dQ)
+  logp = np.log10(np.ma.masked_less_equal(p.T, 0))
+  im = ax.pcolormesh(rEdges, qEdges, logp, cmap='plasma', rasterized=True,
+                     vmin=np.floor(np.nanpercentile(logp.compressed(), 1)),
+                     vmax=np.ceil(np.nanpercentile(logp.compressed(), 99)))
+  cbar = fig.colorbar(im, ax=ax)
+  cbar.set_label('$\\log_{10} p$')
+  ax.set_xlim([rEdges[0], rEdges[-1]])
+  ax.set_ylim([qEdges[0], qEdges[-1]])
+  fname = 'fig/drops/RQ-distrib_drop.pdf'
+  print('savin ', fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
+def dropAxesLenRuns(dirName, cut=30):
+  #Principal axes lengths of the drops, as in axesLenVsStrain, from MoInDrops.txt.
+  #Returns one (nTimes, 3) array per run, with the lengths of the long,
+  #intermediate and short axis (in units of d; 1 for a sphere). Rows where the
+  #drop spans the domain (statDrops.txt, column 3 < 0) or where the
+  #eigenvectors are garbage are set to NaN.
+  runs = []
+  count = 0
+  for i in range(1000):
+    fname='/home/ianto.cannon/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/MoInDrops.txt'
+    try:
+      with open(fname, encoding = 'utf-8') as f:
+        MoI = np.loadtxt(f)
+    except FileNotFoundError:
+      continue
+    MoILen = np.shape(MoI)[0]
+    if MoILen <= cut:
+      continue
+    fname='/home/ianto.cannon/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/statDrops.txt'
+    try:
+      with open(fname, encoding = 'utf-8') as f:
+        defo = np.loadtxt(f)
+    except FileNotFoundError:
+      continue
+    if np.shape(defo)[0] != MoILen:
+      continue
+    MoI = MoI[cut:, :].copy()
+    defo = defo[cut:, 3]
+    for t in range(len(defo)):
+      #Exclude data when drop spans domain
+      if defo[t] < 0:
+        MoI[t, :] = np.nan
+      #exclude garbage eigenvectors, as in axesLenVsStrain
+      if abs(np.sum(MoI[t, 4:7]**2)) > 2 or abs(np.sum(MoI[t, 10:13]**2)) > 2:
+        MoI[t, :] = np.nan
+    runs.append((i, (MoI[:, 1:4]*15/8/np.pi/(256/6)**5)**-.5/1.234))
+    count += 1
+  print(dirName, 'runs', count)
+  return runs
+
+def strainAxisLenDistrib():
+  #Joint histogram of the extensional strain rate S_1 and the long axis length
+  #L_1 of the drops, as in axesLenVsStrain (L_1 from MoInDrops.txt, S_1 is the
+  #largest strain eigenvalue). Style as fig/bubbles/RQ-We2-2R0.pdf.
+  fig, ax = plt.subplots(1)
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  ax.set_xlabel('$S_{1}2^{2/3}d^{2/3}\epsilon^{-1/3}$', rotation=0)
+  ax.set_ylabel('$L_{1}/d$', rotation=90)
+  radStr = f'{rad:03}'
+  cut = 30
+  tL = (2*diam)**(2/3.) / diss**(1/3.)  # inertial-range turnover time at scale 2d
+  allS = []
+  allL = []
+  nRuns = 0
+  for dirName, case in cases.items():
+    runs = dropAxesLenRuns(dirName, cut)
+    count = 0
+    for run, L in runs:
+      fname='/home/ianto.cannon/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{run:03}/strain/SphereAvR'+radStr+'.txt'
+      try:
+        with open(fname, encoding = 'utf-8') as f:
+          strain = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      strainLen = np.shape(strain)[0] - cut
+      if strainLen != np.shape(L)[0]:
+        continue
+      # extensional eigenvalue (strain is written in ascending order)
+      s = strain[cut:, 3]
+      # correct forgotten FFT normalization, as in strainDistrib
+      if '05' in dirName:
+        s = s / 256**4
+      # normalise by inertial-range eddy turnover time at scale 2d
+      allS.extend(s * tL)
+      allL.extend(L[:, 0])
+      count += 1
+    print(dirName, 'strain/axis count', count)
+    nRuns += count
+  if nRuns == 0:
+    print('no data, skipping')
+    return
+  S = np.array(allS)
+  L = np.array(allL)
+  ok = (S == S) & (L == L)
+  print('nTot', len(S), 'valid', ok.sum(), 'S range', np.nanpercentile(S[ok], [.1, 50, 99.9]),
+        'L range', np.nanpercentile(L[ok], [.1, 50, 99.9]))
+  sEdges = np.linspace(*np.nanpercentile(S[ok], [.1, 99.9]), 81)
+  lEdges = np.linspace(*np.nanpercentile(L[ok], [.1, 99.9]), 81)
+  H, sEdges, lEdges = np.histogram2d(S[ok], L[ok], bins=[sEdges, lEdges])
+  dS = sEdges[1]-sEdges[0]
+  dL = lEdges[1]-lEdges[0]
+  p = H/H.sum()/dS/dL
+  print('histogram total', H.sum(), 'of', ok.sum(), 'pdf integral', p.sum()*dS*dL)
+  logp = np.log10(np.ma.masked_less_equal(p.T, 0))
+  im = ax.pcolormesh(sEdges, lEdges, logp, cmap='plasma', rasterized=True,
+                     vmin=np.floor(np.nanpercentile(logp.compressed(), 1)),
+                     vmax=np.ceil(np.nanpercentile(logp.compressed(), 99)))
+  cbar = fig.colorbar(im, ax=ax)
+  cbar.set_label('$\\log_{10} p$')
+  ax.set_xlim([sEdges[0], sEdges[-1]])
+  ax.set_ylim([lEdges[0], lEdges[-1]])
+  fname = 'fig/drops/S1-L1-distrib_drop.pdf'
+  print('savin ', fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
+def axesLenDistrib():
+  #Histograms of the lengths of the three principal axes of the drops,
+  #cf. strainDistrib for the style.
+  from scipy.stats import gaussian_kde
+  fig, ax = plt.subplots(1)
+  ax.tick_params(which='both', direction='in', top=True, right=True)
+  ax.set_xlabel('$L_{i}/d$', rotation=0)
+  ax.set_ylabel('$\\mathrm{pdf}[L_{i}/d]$', rotation=90)
+  cut = 30
+  caseData = {}
+  xMin, xMax = np.inf, -np.inf
+  for dirName, case in cases.items():
+    runList = dropAxesLenRuns(dirName, cut)
+    allL = [np.concatenate([L[:, k] for _, L in runList]) for k in range(3)]
+    if len(allL[0]) == 0 or allL[0].size == 0:
+      continue
+    caseData[dirName] = allL
+    for k in range(3):
+      arr = allL[k][allL[k] == allL[k]]
+      xMin = min(xMin, arr.min())
+      xMax = max(xMax, arr.max())
+    print(dirName, 'means', [np.nanmean(allL[k]) for k in range(3)],
+          'n', [np.sum(allL[k] == allL[k]) for k in range(3)])
+  if not caseData:
+    print('no data, skipping')
+    return
+  xGrid = np.linspace(xMin, xMax, 200)
+  for dirName, allL in caseData.items():
+    case = cases[dirName]
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    for k in range(3):
+      kde = gaussian_kde(allL[k][allL[k] == allL[k]])
+      ax.plot(xGrid, kde(xGrid), ls=listy[k], color=case['col'],
+              label=lbl if k == 0 else None)
+  leg1 = ax.legend(loc='upper left')
+  ax.add_artist(leg1)
+  hAx = [plt.Line2D([], [], c='k', ls=listy[k], label=f'$L_{{{k+1}}}$') for k in range(3)]
+  ax.legend(handles=hAx, loc='upper right')
+  fname = 'fig/drops/axesLen-distrib_drop.pdf'
+  print('savin ', fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
+def vorticityMoIDotVsDelay():
+  #Cross-correlation between the vorticity direction w and the long axis
+  #l^(3) of the drops, cf. MoIDotStrainVsDelay (structure copied from there,
+  #with w from vortic/SphereAvR<rad>.txt in place of s^(3)).
+  fig, ax = plt.subplots(1, 3, figsize=(6.4*100/70,  4.8*50/70), gridspec_kw={'width_ratios': [1,1,2]})
+  fig.subplots_adjust(left=0.1, right=0.95, top=0.95, bottom=0.1, wspace=0.32, hspace=0.05)
+  for i, a in enumerate(ax):
+    a.tick_params(which='both', direction='in', top=True, right=True)
+    a.set_ylim([0,1])
+    a.set_yticks([0,.5,1])
+    a.yaxis.set_minor_locator(MultipleLocator(0.1))
+    a.set_xlabel('$\\tau/t_d$')
+  ax[0].set_xlim([0,2])
+  ax[1].set_xlim([0,2])
+  ax[2].set_xlim([-2,2])
+  ax[0].set_ylabel('$\\langle|\\mathbf{\\hat w}(t+\\tau)\\cdot \\mathbf{\\hat w}(t)|\\rangle$',labelpad=3)
+  ax[1].set_ylabel('$\\langle|\\mathbf{\\hat l^{(3)}}(t+\\tau)\\cdot \\mathbf{\\hat l^{(3)}}(t)|\\rangle$',labelpad=3)
+  ax[2].set_ylabel('$\\langle|\\mathbf{\\hat l^{(3)}}(t+\\tau)\\cdot \\mathbf{\\hat w}(t)|\\rangle$',labelpad=3)
+  radStr = f'{rad:03}'
+  cutSta=5
+  cutEnd=5
+  delayMax=200-cutSta-cutEnd-1
+  time = np.array([t*timestep for t in range(-delayMax, delayMax+1)])
+  for dirName, case in (cases.items()):
+    print(dirName)
+    datname = f'clusterPlots/vorticityMoIDotVsDelay_{dirName}.txt'
+    print('load',datname)
+    try:
+      with open(datname, encoding = 'utf-8') as f:
+        m = np.loadtxt(f)
+    except FileNotFoundError:
+      print('not found')
+      m = np.full([2*delayMax+1, 3], np.nan)
+      sumCorr = np.zeros([2*delayMax+1, 3])
+      cntCorr = np.zeros([2*delayMax+1, 3], dtype=int)
+      count=0
+      nBad = 0
+      for i in range(1000):
+        fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{i:03}/vortic/SphereAvR'+radStr+'.txt'
+        try:
+          with open(fname, encoding = 'utf-8') as f:
+            vort = np.loadtxt(f)
+        except FileNotFoundError:
+          continue
+        vortLen = np.shape(vort)[0] - cutSta - cutEnd
+        if vortLen < 4: continue
+        #normalise to get the vorticity direction (FFT normalisation errors cancel)
+        w = vort[cutSta:-cutEnd,1:4]
+        wAbs = np.sqrt(np.sum(w**2, axis=1))
+        wHat = w/np.where(wAbs>0, wAbs, np.nan)[:,None]
+        fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{i:03}/MoInDrops.txt'
+        with open(fname, encoding = 'utf-8') as f:
+          MoI = np.loadtxt(f)
+        MoI = MoI[cutSta:-cutEnd,10:13]
+        fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{i:03}/statDrops.txt'
+        with open(fname, encoding = 'utf-8') as f:
+          defo = np.loadtxt(f)
+        defo = defo[cutSta:-cutEnd,3]
+        for t in range(len(defo)):
+          #Exclude data when drop spans domain
+          if defo[t] < 0:
+            MoI[t,:] = np.nan
+            wHat[t,:] = np.nan
+        #Exclude garbage eigenvectors (norm should be 1)
+        bad = np.abs(np.sum(MoI**2, axis=1) - 1) > .1
+        nBad += int(np.sum(bad))
+        MoI[bad,:] = np.nan
+        count+=1
+        for lag in range(1-vortLen,vortLen):
+          t_start = max(0, -lag)
+          t_end = min(vortLen, vortLen-lag)
+          idx = lag+delayMax
+          aw = wHat[t_start:t_end]
+          bw = wHat[t_start+lag:t_end+lag]
+          al = MoI[t_start:t_end]
+          bl = MoI[t_start+lag:t_end+lag]
+          corr = [np.abs(np.sum(aw*bw, axis=1)),
+                 np.abs(np.sum(al*bl, axis=1)),
+                 np.abs(np.sum(bl*aw, axis=1))]
+          for k in range(3):
+            c = corr[k]
+            ok = c == c
+            sumCorr[idx,k] += np.sum(c[ok])
+            cntCorr[idx,k] += int(np.sum(ok))
+      print('count',count,'bad eigenvector rows',nBad)
+      if count==0: continue
+      cnt=0
+      for i in range(2*delayMax+1):
+        if cntCorr[i,0] < 10*delayMax: continue
+        m[i,:] = sumCorr[i,:]/cntCorr[i,:]
+        cnt+=1
+      if cnt==0:continue
+      np.savetxt(datname, m, fmt='%.18e', header=f'Correlation data for {dirName}\nColumns: <|w(t+tau).w(t)|>, <|l3(t+tau).l3(t)|>, <|l3(t+tau).w(t)|>')
+      print(f'Saved {dirName} to {datname}')
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    for a in range(3):
+      ax[a].plot(time/td, m[:,a], c=case['col'], label=lbl if a==0 else None)
+    print('tau=0: ', m[delayMax,:], ' max of cross corr at tau =',
+          time[np.nanargmax(m[:,2])]/td)
+  ax[0].legend()
+  fname = 'fig/drops/vorticityMoIDotVsDelay.pdf'
+  print('savin ',fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+def areaVsTimePadCapillary(): 
+  print('areaVsTimePadCapillary')
+  #x axis normalised by the capillary time t_sigma = sqrt(rho d^3/sigma)
+  tsigMin = min(c['tsig'] for c in cases.values())
+  normByWeber = False
+  saveTxtArea = False
+  insax = [None]*2
+  dTimes=np.array([1,100,165,179])
+  fig, ax = plt.subplots(1, 2, figsize=(6.4*100/70,  4.8*50/70), gridspec_kw={'width_ratios': [1, 1.5]}, sharey=True)
+  fig.subplots_adjust(left=0.1, right=0.95, top=0.95, bottom=0.1, wspace=0.1, hspace=0.05)
+  for a in ax:
+    a.tick_params(which='both', direction='in', top=True, right=True)
+  if normByWeber: 
+    ax[0].set_ylabel('$\\left(\\frac{A}{\\pi d^2}-1\\right)\\frac{1}{\\mathrm{We}}$', size=20)
+    ax[0].set_ylim([0,.3])
+  else: 
+    ax[0].set_ylabel('$\\frac{A}{\\pi d^2}$', rotation=0, size=20, labelpad=15)
+    if insax: ax[0].set_ylim([1,2])
+    else: ax[0].set_ylim([1,1.8])
+  ax[0].set_xlim([0, 2*td/tsigMin])
+  ax[0].set_xlabel('$t/t_\\sigma$', rotation=0)
+  ax[1].set_xlabel('$(t-t_b)/t_\\sigma$', rotation=0)
+  ax[1].set_xlim([-3*td/tsigMin,0])
+  #ax[1].set_xticks([-2.5,-2,-1.5,-1,-.5,0])
+  if insax:
+    insax[0] = ax[0].inset_axes((.06,.6,.66,.35))
+    insax[1] = ax[1].inset_axes((.04,.6,.44,.35))
+    for a in insax:
+      a.set_xlabel('$\\mathrm{We}$', rotation=0)
+      a.set_xlim([0,4])
+      a.set_xticks([0,1,2,3,4])
+      a.set_ylim([1,2])
+      a.yaxis.set_label_position("right")
+      a.yaxis.tick_right()
+      a.tick_params(which='both', direction='in', top=True, right=True, left=True, bottom=True)
+    insax[0].text(1.25, .5, r"$\frac{\langle A\rangle}{\pi d^2}$", fontsize=20, transform=insax[0].transAxes, ha='center', va='center')
+    insax[1].text(1.25, .5, r"$\frac{A_b}{\pi d^2}$", fontsize=20, transform=insax[1].transAxes, ha='center', va='center')
+  cut=50
+  timeD = np.array([i*timestep/td for i in range(200)])
+  timeDb = np.array([(i-199)*timestep/td for i in range(200)])
+  Wes=[]
+  AAvs=[]
+  errs=[]
+  for dirName, case in reversed(cases.items()):
+    time = timeD*td/case['tsig']
+    #if not insax and '05' not in dirName:continue
+    allArea = []
+    headers = []
+    allStrain = []
+    count=0
+    for i in range(1000):
+      #fname='/home/ianto.cannon/drops/boxStrain/'+dirName+case['output']+f'/run_break_{i:03}/statDrops.txt'
+      #fname='/home/ianto.cannon/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/statDrops.txt'
+      fname='/home/ianto.cannon/fsmBackup/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/statDrops.txt'
+      if i==0: print(fname)
+      try:
+        with open(fname, encoding = 'utf-8') as f:
+          strain = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      strainLen=np.shape(strain)[0]
+      if saveTxtArea:
+        area=strain[:,:3]
+        pad_area = np.full([200-strainLen, 3], 0.0)
+        area = np.concatenate((area,pad_area))
+        allArea.append(area)
+        headers.extend([f'run{i:03}time', f'run{i:03}volu', f'run{i:03}area' ])
+      if strainLen<cut+4:continue
+      #strain = strain[:-cut,2]/strain[:-cut,1]**(2/3)/(4*9*np.pi)**(1/3)
+      strain = strain[:,2]/strain[:,1]**(2/3)#/(4*9*np.pi)**(1/3)
+      #strain /= strain[1]*.971
+      strain /= strain[1]*.96 #as the area of the sphere is underestimated
+      strain = strain[1:1-cut]
+      #strain = strain[1:1-cut,2]/4/np.pi/(256./6*.92)**(2)
+      #IC 2025 Sep 21: why does the high surface tension case have smaller initial drop?
+      #if 'we_02' in dirName: strain/=0.96596215 
+      if normByWeber: strain = ( strain - 1 ) / case['WeJfm21']
+      pad_rows = np.full(200+cut-strainLen, np.nan)
+      strain = np.concatenate((strain,pad_rows))
+      if '05' in dirName and i==146:
+        ax[0].plot(time, strain[:], c=case['col'], alpha=0.25, ls='dashed')
+        ax[0].plot(time[dTimes], strain[dTimes], 'o', c=case['col'], ls='None', mfc='None')
+      count+=1
+      allStrain.append(strain)
+    print('count',count)
+    if count<5:continue
+    strainData = np.stack(allStrain, axis=0)
+    if saveTxtArea:
+      areaData = np.concatenate(allArea, axis=1)
+      header_str = " ".join(f"{h:>15}" for h in headers)
+      fname='areaVsTime/'+dirName+'.txt'
+      print('save',fname)
+      np.savetxt(fname, areaData, fmt='%15.6e', header=header_str, comments='')
+    l = np.nanpercentile(strainData, 25, axis=0)
+    u = np.nanpercentile(strainData, 75, axis=0)
+    m = np.nanmean(strainData, axis=0)
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    ax[0].fill_between(time,l,u,color=case['col'],alpha=0.3,edgecolor='none', label=lbl) 
+    ax[0].plot(time, m, c=case['col'])
+    count=0
+    AAv=0
+    lAv=0
+    uAv=0
+    for t in range(len(time)):
+      if timeD[t]<1:continue
+      if timeD[t]>1.5:continue
+      count+=1
+      AAv += (m[t]-AAv)/count
+      lAv += (l[t]-lAv)/count
+      uAv += (u[t]-uAv)/count
+    insax[0].plot(case['WeJfm21'], AAv, 'o', c=case['col'], clip_on=False, zorder=4)
+    print('AAv',case['WeJfm21'], AAv)
+    if insax: insax[0].errorbar(case['WeJfm21'], AAv, yerr=[[AAv-lAv], [uAv-AAv]], fmt='o', c=case['col'], mfc='None', capsize=2, clip_on=False)
+
+    Wes.append(case['WeJfm21'])
+    #case['AAv']=AAv
+    AAvs.append(AAv)
+    errs.append(uAv-lAv)
+  we=np.linspace(0,4)
+  coeffs = np.polyfit(Wes, AAvs, 1)  # degree 1 = straight line
+  print('coeffs',coeffs)
+  fit_fn = np.poly1d(coeffs)
+  if insax: insax[0].plot(we, fit_fn(we), c='grey', zorder=-1)
+  Wes=np.array(Wes)
+  AAvs=np.array(AAvs)
+  errs=np.array(errs)
+  num = np.sum(Wes * (AAvs - 1))# / errs**2)
+  den = np.sum(Wes**2)# / errs**2)
+  a = num / den
+  print('a',a)
+  insax[0].plot(we, a*we+1, c='grey', zorder=-1)
+  Ab=[]
+  Wes=[]
+  for dirName, case in reversed(cases.items()):
+    time = timeDb*td/case['tsig']
+    #if not insax and '05' not in dirName:continue
+    print(dirName)
+    allStrain = []
+    count=0
+    for i in range(1000):
+      #fname='/home/ianto.cannon/drops/boxStrain/'+dirName+case['output']+f'/run_break_{i:03}/statDrops.txt'
+      fname='/home/ianto.cannon/fsmBackup/drops/boxStrain/'+dirName+'velGAv/output'+f'/run_break_{i:03}/statDrops.txt'
+      if i==0: print(fname)
+      try:
+        with open(fname, encoding = 'utf-8') as f:
+          strain = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      strainLen=np.shape(strain)[0]
+      if strainLen>198:continue
+      if strainLen<cut+4:continue
+      strain = strain[:,2]/strain[:,1]**(2/3)/(4*9*np.pi)**(1/3)
+      strain /= strain[1]*.96 #set the area of the sphere to 1
+      strain = strain[cut:]
+      #strain = strain[cut:,2]/4/np.pi/(256./6*.92)**(2)
+      #if 'we_02' in dirName: strain/=0.96596215 
+      if normByWeber: strain = ( strain - 1 ) / case['WeJfm21']
+      pad_rows = np.full(200+cut-strainLen, np.nan)
+      strain = np.concatenate((pad_rows,strain))
+      if i==146 and '05' in dirName: 
+        ax[1].plot(time, strain, c=case['col'], alpha=0.25, ls='dashed')
+        print('sl',strainLen)
+        print('dt',dTimes)
+        ax[1].plot(time[dTimes-strainLen], strain[dTimes-strainLen], 'o', c=case['col'], ls='None', mfc='None')
+      count+=1
+      allStrain.append(strain)
+    print('count',count)
+    if count<5:continue
+    strainData = np.stack(allStrain, axis=0)
+    l = np.nanpercentile(strainData, 25, axis=0)
+    u = np.nanpercentile(strainData, 75, axis=0)
+    m = np.nanmean(strainData, axis=0)
+    lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$"
+    ax[1].fill_between(time,l,u,color=case['col'],alpha=0.3,edgecolor='none', label=lbl) 
+    ax[1].plot(time, m[:], color=case['col'])
+    insax[1].plot(case['WeJfm21'], m[-1], 'o', c=case['col'], clip_on=False, zorder=4)
+    Ab.append(m[-1])#-case['AAv'])
+    print('Ab',case['WeJfm21'], Ab[-1])
+    if insax: insax[1].errorbar(case['WeJfm21'], Ab[-1], yerr=[[m[-1]-l[-1]], [u[-1]-m[-1]]], fmt='o', c=case['col'], mfc='None', capsize=2, clip_on=False, zorder=4)
+    Wes.append(case['WeJfm21'])
+  coeffs = np.polyfit(Wes, Ab, 1)  # degree 1 = straight line
+  print('coeffs',coeffs)
+  fit_fn = np.poly1d(coeffs)
+  if insax: insax[1].plot(we, fit_fn(we), c='grey', zorder=-1)
+  Wes=np.array(Wes)
+  Ab=np.array(Ab)
+  num = np.sum(Wes * (Ab - 1))# / errs**2)
+  den = np.sum(Wes**2)# / errs**2)
+  a = num / den
+  print('a',a)
+  insax[1].plot(we, a*we+1, c='grey', zorder=-1)
+  ax[0].legend()
+  fname = 'fig/drops/areaVsTimePadCapillary.pdf'
+  print('savin ',fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf')
+  return
+
+
+
+def axesLenVsTimeCapillary():
+  #Evolution of the principal axes of the drops vs time normalised by the
+  #capillary time t_sigma = sqrt(rho d^3/sigma). Axis lengths from MoInDrops.txt
+  #and statDrops.txt, as in the axesLenVsTime figure.
+  fig, ax = plt.subplots(1, 2, figsize=(6.4*100/70,  4.8*50/70))
+  fig.subplots_adjust(left=0.1, right=0.95, top=0.95, bottom=0.1, wspace=0.1, hspace=0.05)
+  for a in ax:
+    a.tick_params(which='both', direction='in', top=True, right=True)
+  ax[0].set_ylabel('$L^{(i)}/d$', rotation=90, size=20)
+  ax[0].set_xlabel('$t/t_\\sigma$', rotation=0)
+  ax[1].set_xlabel('$(t-t_b)/t_\\sigma$', rotation=0)
+  tsigMin = min(c['tsig'] for c in cases.values())
+  ax[0].set_xlim([0, 2*td/tsigMin])
+  ax[1].set_xlim([-3*td/tsigMin, 0])
+  cut = 30
+  timeD = np.array([i*timestep/td for i in range(200)])
+  timeDb = np.array([(i-199)*timestep/td for i in range(200)])
+  #axes of the drop from the moments of inertia and the drop volume
+  for dirName, case in reversed(cases.items()):
+    print(dirName)
+    allL0 = []
+    allLb = []
+    count = 0
+    for run in range(1000):
+      fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{run:03}/MoInDrops.txt'
+      try:
+        with open(fname, encoding = 'utf-8') as f:
+          MoI = np.loadtxt(f)
+      except FileNotFoundError:
+        continue
+      MoILen = np.shape(MoI)[0]
+      if MoILen > 198: continue
+      if MoILen < cut+4: continue
+      fname='/home/ianto.cannon/drops/boxStrain/'+dirName+f'velGAv/output/run_break_{run:03}/statDrops.txt'
+      with open(fname, encoding = 'utf-8') as f:
+        defo = np.loadtxt(f)
+      for t in range(len(defo)):
+        #Exclude data when drop spans domain
+        if defo[t, 3] < 0: MoI[t, :] = np.nan
+      #semi-axes of the ellipsoid with the same moments of inertia and volume
+      def axesLen(M, V):
+        L = np.empty_like(M)
+        L[:, 0] = M[:, 2] + M[:, 3] - M[:, 1]
+        L[:, 1] = M[:, 1] + M[:, 3] - M[:, 2]
+        L[:, 2] = M[:, 1] + M[:, 2] - M[:, 3]
+        L[:, 0] = (L[:, 0]*2.5/V)**.5
+        L[:, 1] = (L[:, 1]*2.5/V)**.5
+        L[:, 2] = (L[:, 2]*2.5/V)**.5
+        #true drop radius is R=0.918L/6
+        return L[:, :3]*6/256/.918
+      #evolution from the spherical shape
+      L0 = axesLen(MoI[1:1-cut, :], defo[1:1-cut, 1])
+      pad_rows = np.full([200+cut-MoILen, 3], np.nan)
+      allL0.append(np.concatenate((L0, pad_rows)))
+      #equilibration before the drop breaks
+      Lb = axesLen(MoI[cut:-1, :], defo[cut:-1, 1])
+      pad_rows = np.full([201+cut-MoILen, 3], np.nan)
+      allLb.append(np.concatenate((pad_rows, Lb)))
+      count += 1
+    print('count', count)
+    if count == 0: continue
+    L0Data = np.stack(allL0, axis=0)
+    LbData = np.stack(allLb, axis=0)
+    time = timeD*td/case['tsig']
+    timeB = timeDb*td/case['tsig']
+    for k, a in enumerate([ax[0], ax[1]]):
+      data = L0Data if k == 0 else LbData
+      l = np.nanpercentile(data, 25, axis=0)
+      u = np.nanpercentile(data, 75, axis=0)
+      m = np.nanmean(data, axis=0)
+      x = time if k == 0 else timeB
+      for i in range(3):
+        lbl = rf"$\mathrm{{We}}={case['WeJfm21']:.1f}$" if i == 0 else None
+        a.fill_between(x, l[:, i], u[:, i], color=case['col'], alpha=0.3, edgecolor='none', label=lbl)
+        a.plot(x, m[:, i], c=case['col'], ls=listy[i])
+    print('mean axes at t=0', np.nanmean(L0Data[:, 0, :], axis=0))
+  leg1 = ax[0].legend(loc='lower right')
+  ax[0].add_artist(leg1)
+  hAx = [plt.Line2D([], [], c='k', ls=listy[k], label=f'$L^{{({3-k})}}$') for k in range(3)]
+  ax[0].legend(handles=hAx, loc='upper left')
+  fname = 'fig/drops/axesLenVsTimeCapillary.pdf'
+  print('savin ', fname)
+  fig.savefig(fname, bbox_inches='tight', transparent=True, format='pdf', dpi=600)
+  return
+
 #surPowVsWaveNumber()
 #surPowWavVsWaveNumber()
 #surPowVsFreg()
@@ -2211,7 +2902,8 @@ def MoIDotStrainVsDelay():
 #strainDistrib()
 #QRVsTime()
 #vortVsTime()
-vorticityDistrib()
+#vorticityDistrib()
+plot_vorticity_autocorrelation_drops()
 #energyVsTime()
 #axesLenVsTime()
 #axesLenVsStrain()
